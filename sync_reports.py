@@ -211,11 +211,75 @@ def official_close(now):
     return max(dates)
 
 
+def morning_snapshot(data, payload):
+    """Project only the source categories and fields used by the morning report."""
+    meta = ("day", "target", "status", "prepared_at", "expected_day", "checked",
+            "missing", "api_missing", "qualified", "candidate_count",
+            "incomplete_count", "formal_ready", "scan_status", "checked_at",
+            "expected_session", "available_session", "pattern_id", "name")
+    fields = ("code", "name", "day", "close", "price", "category", "status", "signal",
+              "evaluation_day", "d1_day")
+    def project(row, keys):
+        return {key: row[key] for key in keys if key in row}
+
+    universe = {row.get("code", row.get("stock_id", row.get("symbol"))): row
+                for row in data["stocks"]["items"]}
+    def group(source):
+        result = project(source, meta)
+        result["items"] = []
+        for row in rows(source["items"]):
+            code = row.get("code")
+            if not isinstance(code, str) or not re.fullmatch(r"[0-9A-Za-z]{3,12}", code):
+                raise Invalid("invalid morning category stock code")
+            item = project(row, fields)
+            # Only a same-session official stock quote can supply the table close.
+            item.pop("close", None)
+            item.pop("price", None)
+            quote = universe.get(code)
+            if quote and quote.get("day") == data["stocks"]["day"]:
+                price = quote.get("close")
+                if type(price) in (int, float) and price > 0:
+                    item["close"] = price
+                    item["close_day"] = quote["day"]
+            result["items"].append(item)
+        return result
+
+    out = {key: group(data[key]) for key in GROUPS}
+    out.update({
+        "schema": "fugui-morning-1",
+        "exported_at": data["exported_at"],
+        "stocks": {"day": data["stocks"]["day"]},
+        "update_status": project(data["update_status"], meta),
+        "reports_sha256": hashlib.sha256(payload).hexdigest(),
+    })
+    for key in ("six_patterns", "sp_patterns"):
+        source = data[key]
+        out[key] = project(source, meta)
+        out[key]["observations"] = [group(obs) for obs in source["observations"]]
+    out["six_patterns"]["island"] = group(data["six_patterns"]["island"])
+    result = (json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
+    if len(result) > 192 * 1024:
+        raise Invalid("morning projection exceeded size limit")
+    read_json(result)
+    return result
+
+
+def write_atomic(path, payload):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        f.write(payload)
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--fixture", type=Path, help="local test input only")
     p.add_argument("--expected-close", type=day, help="fixed expected date for fixture tests")
     p.add_argument("--output", type=Path, default=Path("reports.json"))
+    p.add_argument("--morning-output", type=Path, default=Path("morning.json"))
     args = p.parse_args()
     if args.expected_close and not args.fixture:
         p.error("--expected-close requires --fixture")
@@ -235,16 +299,15 @@ def main():
     path = args.output
     old = path.read_bytes() if path.exists() else None
     previous = validate(read_json(old), now) if old is not None else None
-    if not compare(current, previous, payload, old, now):
-        print("No change; previous backup retained.")
-        return
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        temp = Path(f.name)
-        f.write(payload)
-    try:
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+    changed = compare(current, previous, payload, old, now)
+    morning = morning_snapshot(read_json(payload), payload)
+    # The workflow commits both files only after this process succeeds.
+    if changed:
+        write_atomic(path, payload)
+    if not args.morning_output.exists() or args.morning_output.read_bytes() != morning:
+        write_atomic(args.morning_output, morning)
+    if not changed:
+        print("Full backup unchanged; morning projection verified.")
     close, stamp, target, count, _ = current
     print(f"Validated close={close} exported_at={stamp.isoformat()} preopen_target={target} "
           f"stocks={count} sha256={hashlib.sha256(payload).hexdigest()}")
