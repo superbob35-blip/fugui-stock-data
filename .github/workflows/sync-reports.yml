@@ -2,10 +2,11 @@ name: Sync public reports
 on:
   workflow_dispatch:
   push:
-    paths: [.github/workflows/sync-reports.yml]
+    paths: [.github/workflows/sync-reports.yml, sync_reports.py]
   schedule:
-    # Taipei weekday evening 20–23; Taipei weekday morning 07–08.
+    # Taipei weekday evening 20–23; morning checks include 06:13 and 06:43 before the 07:00 report.
     - cron: '7,22,37,52 12-15 * * 1-5'
+    - cron: '13,43 22 * * 0-4'
     - cron: '7,22,37,52 23 * * 0-4'
     - cron: '7,22,37,52 0 * * 1-5'
 permissions:
@@ -25,7 +26,7 @@ jobs:
       - name: Verify and mirror the published JSON
         run: |
           python3 sync_reports.py
-          git add -- reports.json
+          git add -- reports.json morning.json
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
