@@ -1,0 +1,260 @@
+"""Mirror the public export without running any website or trading code."""
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zoneinfo import ZoneInfo
+
+SITE = "https://fugui-stock-observatory.pages.dev/reports.js"
+TWSE = "https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK"
+TZ = ZoneInfo("Asia/Taipei")
+LIMIT = 25 * 1024 * 1024
+WRAPPER = re.compile(rb"\s*window\.REPORTS\s*=\s*(\{.*\})\s*;\s*", re.S)
+BASE = {"exported_at", "mode", "strong", "preopen", "stocks", "potential", "low_volume",
+        "intraday", "three_line", "six_patterns", "update_status", "bollinger",
+        "warrant_research", "sp_patterns", "divergence"}
+GROUPS = ("strong", "preopen", "potential", "low_volume", "three_line", "bollinger")
+SENSITIVE = {"holdings", "holdingdetails", "portfolio", "personalpositions", "password",
+             "certpassword", "userid", "accesstoken", "refreshtoken", "channelsecret",
+             "accountid", "accountnumber", "credentials", "apikey", "apisecret",
+             "clientsecret", "privatekey", "authorization", "passwordhash", "credential",
+             "brokertoken", "brokeraccount", "secretkey", "strategycode", "sourcecode"}
+SECRET_VALUE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{25,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[A-Z0-9]{16})\b")
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+
+
+class Invalid(ValueError):
+    pass
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def reject_constant(_):
+    raise Invalid("non-finite JSON number")
+
+
+def public_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise Invalid("duplicate JSON key")
+        if re.sub(r"[^a-z0-9]", "", key.lower()) in SENSITIVE:
+            raise Invalid("private field rejected")
+        if isinstance(value, str) and SECRET_VALUE.search(value):
+            raise Invalid("credential-shaped value rejected")
+        result[key] = value
+    return result
+
+
+def read_json(body):
+    result = json.loads(body.decode("utf-8"), object_pairs_hook=public_object,
+                        parse_constant=reject_constant)
+    def verify(value):
+        if isinstance(value, list):
+            for child in value:
+                verify(child)
+        elif isinstance(value, dict):
+            for child in value.values():
+                verify(child)
+        elif isinstance(value, str) and SECRET_VALUE.search(value):
+            raise Invalid("credential-shaped value rejected")
+        elif isinstance(value, float) and not math.isfinite(value):
+            raise Invalid("non-finite JSON number")
+    if not isinstance(result, dict):
+        raise Invalid("root must be a JSON object")
+    verify(result)
+    return result
+
+
+def day(value):
+    if not isinstance(value, str) or not DAY.fullmatch(value):
+        raise Invalid("missing or malformed market date")
+    return date.fromisoformat(value)
+
+
+def obj(value):
+    if not isinstance(value, dict):
+        raise Invalid("expected object")
+    return value
+
+
+def rows(value):
+    if not isinstance(value, list) or any(not isinstance(row, dict) for row in value):
+        raise Invalid("expected list of objects")
+    return value
+
+
+def validate(data, now):
+    if set(data) != BASE:
+        raise Invalid("export sections changed; review before mirroring")
+    value = data["exported_at"]
+    if not isinstance(value, str):
+        raise Invalid("missing export timestamp")
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.tzinfo is None or stamp > now + timedelta(minutes=5):
+        raise Invalid("missing time zone or future export timestamp")
+    close = day(obj(data["stocks"]).get("day"))
+    if close.weekday() >= 5 or close > stamp.astimezone(TZ).date():
+        raise Invalid("invalid close date")
+    if close == now.date() and now.time() < time(13, 30):
+        raise Invalid("current session has not closed")
+    status = obj(data["update_status"])
+    if (day(status.get("expected_session")) != close or
+            day(status.get("available_session")) != close or
+            status.get("status") != "official_daily_ready"):
+        raise Invalid("market source not ready for the exported close")
+    stocks = rows(data["stocks"].get("items"))
+    if len(stocks) < 1000:
+        raise Invalid("stock snapshot is unexpectedly small")
+    seen = set()
+    valid_prices = 0
+    for row in stocks:
+        code = row.get("code", row.get("stock_id", row.get("symbol")))
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9A-Za-z]{3,12}", code) or code in seen:
+            raise Invalid("missing, invalid or duplicate stock code")
+        seen.add(code)
+        price = row.get("close", row.get("close_price"))
+        if isinstance(price, (float, int)) and not isinstance(price, bool) and price > 0:
+            valid_prices += 1
+    if valid_prices < len(stocks) * 0.9:
+        raise Invalid("too many missing close prices")
+    for key in GROUPS:
+        group = obj(data[key])
+        rows(group.get("items"))
+        if group.get("day") is not None and day(group["day"]) > close:
+            raise Invalid("category market date exceeds stock close")
+    preopen = data["preopen"]
+    target = day(preopen.get("target"))
+    if target <= day(preopen["day"]) or target.weekday() >= 5:
+        raise Invalid("invalid pre-open target")
+    six = obj(data["six_patterns"])
+    rows(six.get("observations"))
+    rows(obj(six.get("island")).get("items"))
+    rows(obj(data["sp_patterns"]).get("observations"))
+    coverage = {}
+    for key in GROUPS:
+        group = data[key]
+        coverage[key] = (group.get("day"), group.get("target"), group.get("status"),
+                         len(group["items"]))
+    return close, stamp, target, len(stocks), coverage
+
+
+def compare(current, previous, new_body, old_body, now):
+    close, stamp, target, count, coverage = current
+    if (now.date() - close).days > 10:
+        raise Invalid("source close too old to replace the backup")
+    if previous is None:
+        return True
+    old_close, old_stamp, old_target, old_count, old_coverage = previous
+    if close < old_close or stamp < old_stamp:
+        raise Invalid("source regressed; previous backup retained")
+    if target < old_target:
+        raise Invalid("pre-open target regressed; previous backup retained")
+    for key, (new_day, new_target, new_status, new_count) in coverage.items():
+        prev_day, prev_target, prev_status, prev_count = old_coverage[key]
+        if prev_day and (not new_day or day(new_day) < day(prev_day)):
+            raise Invalid("a category date regressed")
+        if (new_day, new_target) == (prev_day, prev_target) and prev_count and not new_count:
+            if new_status not in {"complete", "completed", "ready", "no_signal"}:
+                raise Invalid("an existing same-date category became empty")
+    if count < old_count * 0.9:
+        raise Invalid("stock universe shrank unexpectedly")
+    if new_body == old_body:
+        return False
+    if stamp == old_stamp:
+        raise Invalid("payload changed without a new export timestamp")
+    return True
+
+
+def fetch():
+    request = Request(SITE, headers={"User-Agent": "Fugui-Public-Snapshot/1.0",
+                                     "Cache-Control": "no-cache", "Accept-Encoding": "identity"})
+    with build_opener(NoRedirect).open(request, timeout=35) as response:
+        if response.status != 200 or response.url != SITE:
+            raise Invalid("official public endpoint did not return direct HTTP 200")
+        body = response.read(LIMIT + 1)
+        length = response.headers.get("Content-Length")
+        if length and len(body) != int(length):
+            raise Invalid("truncated HTTP response")
+    return body
+
+
+def official_close(now):
+    request = Request(TWSE, headers={"User-Agent": "Fugui-Public-Snapshot/1.0",
+                                     "Cache-Control": "no-cache"})
+    with build_opener(NoRedirect).open(request, timeout=20) as response:
+        if response.status != 200 or response.url != TWSE:
+            raise Invalid("TWSE close date could not be verified")
+        official = json.loads(response.read(256 * 1024))
+    if not isinstance(official, list):
+        raise Invalid("unexpected TWSE close-date response")
+    dates = []
+    cutoff = now.date() if now.time() >= time(13, 30) else now.date() - timedelta(days=1)
+    for row in official:
+        value = row.get("Date", "")
+        if re.fullmatch(r"[0-9]{7}", value):
+            dt = date(int(value[:3]) + 1911, int(value[3:5]), int(value[5:]))
+            if dt <= cutoff:
+                dates.append(dt)
+    if not dates or (cutoff - max(dates)).days > 10:
+        raise Invalid("no recent official close could be verified")
+    return max(dates)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--fixture", type=Path, help="local test input only")
+    p.add_argument("--expected-close", type=day, help="fixed expected date for fixture tests")
+    p.add_argument("--output", type=Path, default=Path("reports.json"))
+    args = p.parse_args()
+    if args.expected_close and not args.fixture:
+        p.error("--expected-close requires --fixture")
+    now = datetime.now(TZ)
+    raw = args.fixture.read_bytes() if args.fixture else fetch()
+    if len(raw) > LIMIT:
+        raise Invalid("source exceeds the known publication limit")
+    match = WRAPPER.fullmatch(raw)
+    if not match:
+        raise Invalid("source is not the expected reports.js export")
+    # Preserve the exact original JSON bytes, including order and numeric precision.
+    payload = match.group(1) + b"\n"
+    current = validate(read_json(payload), now)
+    expected = args.expected_close if args.fixture else official_close(now)
+    if expected is not None and current[0] != expected:
+        raise Invalid("source close does not match latest published TWSE close")
+    path = args.output
+    old = path.read_bytes() if path.exists() else None
+    previous = validate(read_json(old), now) if old is not None else None
+    if not compare(current, previous, payload, old, now):
+        print("No change; previous backup retained.")
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        f.write(payload)
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+    close, stamp, target, count, _ = current
+    print(f"Validated close={close} exported_at={stamp.isoformat()} preopen_target={target} "
+          f"stocks={count} sha256={hashlib.sha256(payload).hexdigest()}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Invalid as exc:
+        # Fixed validation messages only: never log payloads or secrets.
+        sys.exit(f"Mirror failed: {exc}")
+    except Exception as exc:
+        sys.exit(f"Mirror failed: {type(exc).__name__}")
