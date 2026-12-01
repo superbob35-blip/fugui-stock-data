@@ -1,0 +1,33 @@
+name: Sync public reports
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/sync-reports.yml]
+  schedule:
+    # Taipei weekday evening 20–23; Taipei weekday morning 07–08.
+    - cron: '7,22,37,52 12-15 * * 1-5'
+    - cron: '7,22,37,52 23 * * 0-4'
+    - cron: '7,22,37,52 0 * * 1-5'
+permissions:
+  contents: write
+concurrency:
+  group: public-stock-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.repository == 'superbob35-blip/fugui-stock-data'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+      - name: Verify and mirror the published JSON
+        run: |
+          python3 sync_reports.py
+          git add -- reports.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Mirror verified public stock data'
+          git push origin HEAD:refs/heads/main
