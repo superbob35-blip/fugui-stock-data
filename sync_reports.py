@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 SITE = "https://fugui-stock-observatory.pages.dev/reports.js"
 TWSE = "https://openapi.twse.com.tw/v1/exchangeReport/FMTQIK"
+TWSE_RWD = "https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK"
 TZ = ZoneInfo("Asia/Taipei")
 LIMIT = 25 * 1024 * 1024
 WRAPPER = re.compile(rb"\s*window\.REPORTS\s*=\s*(\{.*\})\s*;\s*", re.S)
@@ -189,27 +190,47 @@ def fetch():
     return body
 
 
-def official_close(now):
-    request = Request(TWSE, headers={"User-Agent": "Fugui-Public-Snapshot/1.0",
-                                     "Cache-Control": "no-cache"})
+def exchange_json(url):
+    request = Request(url, headers={"User-Agent": "Fugui-Public-Snapshot/1.0",
+                                    "Cache-Control": "no-cache"})
     with build_opener(NoRedirect).open(request, timeout=20) as response:
-        if response.status != 200 or response.url != TWSE:
+        if response.status != 200 or response.url != url:
             raise Invalid("TWSE close date could not be verified")
-        official = json.loads(response.read(256 * 1024))
-    if not isinstance(official, list):
-        raise Invalid("unexpected TWSE close-date response")
-    dates = []
-    cutoff = now.date() if now.time() >= time(13, 30) else now.date() - timedelta(days=1)
-    for row in official:
-        value = row.get("Date", "")
-        if re.fullmatch(r"[0-9]{7}", value):
-            dt = date(int(value[:3]) + 1911, int(value[3:5]), int(value[5:]))
-            if dt <= cutoff:
-                dates.append(dt)
-    if not dates or (cutoff - max(dates)).days > 10:
-        raise Invalid("no recent official close could be verified")
-    return max(dates)
+        return json.loads(response.read(256 * 1024))
 
+
+def close_dates(values, cutoff):
+    dates = []
+    for value in values:
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]{7}", value):
+            raise Invalid("unexpected TWSE close-date row")
+        dt = date(int(value[:3]) + 1911, int(value[3:5]), int(value[5:]))
+        if dt <= cutoff and dt.weekday() < 5:
+            dates.append(dt)
+    return dates
+
+
+def official_close(now):
+    cutoff = now.date() if now.time() >= time(13, 30) else now.date() - timedelta(days=1)
+    openapi = exchange_json(TWSE)
+    rwd = exchange_json(f"{TWSE_RWD}?date={cutoff:%Y%m%d}&response=json")
+    if not isinstance(openapi, list) or not all(isinstance(row, dict) for row in openapi):
+        raise Invalid("unexpected TWSE OpenAPI close-date response")
+    if (not isinstance(rwd, dict) or rwd.get("stat") != "OK"
+            or not isinstance(rwd.get("data"), list)
+            or not rwd["data"]
+            or not all(isinstance(row, list) and len(row) == 6 and isinstance(row[0], str)
+                       for row in rwd["data"])):
+        raise Invalid("unexpected TWSE RWD close-date response")
+    a = close_dates((row.get("Date") for row in openapi), cutoff)
+    b = close_dates((row[0].replace("/", "") for row in rwd["data"]), cutoff)
+    dates = a + b
+    if not dates or (cutoff - max(dates)).days > 10:
+        raise Invalid("latest official TWSE close date is unavailable")
+    last = max(dates)
+    print(f"TWSE close dates: openapi={max(a, default='none')} "
+          f"rwd={max(b, default='none')} selected={last}", flush=True)
+    return last
 
 def morning_snapshot(data, payload):
     """Project only the source categories and fields used by the morning report."""
@@ -295,7 +316,7 @@ def main():
     current = validate(read_json(payload), now)
     expected = args.expected_close if args.fixture else official_close(now)
     if expected is not None and current[0] != expected:
-        raise Invalid("source close does not match latest published TWSE close")
+        raise Invalid(f"source close {current[0]} does not match official close {expected}")
     path = args.output
     old = path.read_bytes() if path.exists() else None
     previous = validate(read_json(old), now) if old is not None else None
