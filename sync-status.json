@@ -1,0 +1,15 @@
+{
+  "checked_at": "2026-12-05T07:56:59.924319+08:00",
+  "status": "MARKET_CLOSED",
+  "latest_data_day": "2026-12-04",
+  "expected_close": "2026-12-04",
+  "source_close": "2026-12-04",
+  "source_exported_at": "2026-12-04T22:00:05.783700+08:00",
+  "reports_sha256": "c71323e7614fe809a0ee7683d091c61fafd8fcacc1965d783463291a9c55250f",
+  "retry_count": 0,
+  "waiting_since": null,
+  "retry_deadline": null,
+  "next_check_at": null,
+  "reason": "verified_against_official_close",
+  "calendar_status": "closed"
+}
