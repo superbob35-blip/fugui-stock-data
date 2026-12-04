@@ -1,0 +1,201 @@
+"""Offline synthetic payloads only; no market requests or strategy calculations."""
+import copy
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import mirror as m
+import sync_reports as s
+
+
+def fixture(day='2026-12-04', stamp='2026-12-04T21:00:00+08:00'):
+    data = {k: {} for k in s.BASE}
+    data.update(exported_at=stamp, mode='offline-test',
+                stocks={'day': day, 'items': [{'code': str(i), 'day': day, 'close': 20}
+                                             for i in range(1000, 2000)]},
+                update_status={'expected_session': day, 'available_session': day,
+                               'status': 'official_daily_ready'},
+                six_patterns={'observations': [], 'island': {'items': []}},
+                sp_patterns={'observations': []})
+    for key in s.GROUPS:
+        data[key] = {'day': day, 'items': []}
+    data['preopen']['target'] = '2026-12-07'
+    return data
+
+
+def raw(data):
+    return b'window.REPORTS = ' + json.dumps(data).encode() + b';'
+
+
+class MirrorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.now = datetime(2026, 12, 4, 21, 10, tzinfo=s.TZ)
+
+    def check(self, data=None, now=None, expected=date(2026, 12, 4), closed=False, fetch=None):
+        state, publish = m.check(self.root, now or self.now,
+                                 fetch or (lambda: raw(data or fixture())),
+                                 lambda _: expected, lambda _: closed)
+        (self.root / 'sync-status.json').write_text(json.dumps(state), encoding='utf-8')
+        return state, publish
+
+    def old(self):
+        return fixture('2026-12-03', '2026-12-03T22:00:00+08:00')
+
+    def test_normal_atomic_pair_and_date(self):
+        status, publish = self.check()
+        self.assertEqual(status['status'], 'SUCCESS')
+        self.assertTrue(publish)
+        body = (self.root / 'reports.json').read_bytes()
+        morning = json.loads((self.root / 'morning.json').read_bytes())
+        self.assertEqual(morning['reports_sha256'], hashlib.sha256(body).hexdigest())
+        self.assertEqual(morning['stocks']['day'], status['latest_data_day'])
+        self.assertEqual(json.loads(body), fixture())
+
+    def test_no_change(self):
+        self.check()
+        self.assertEqual(self.check()[0]['status'], 'NO_CHANGE')
+
+    def test_early_source_schedule_not_fault(self):
+        now = self.now.replace(hour=16)
+        result, publish = self.check(self.old(), now)
+        self.assertEqual(result['status'], 'WAITING_SOURCE')
+        self.assertIsNone(result['retry_deadline'])
+        self.assertFalse(publish)
+
+    def test_delay_retry_success(self):
+        status, _ = self.check(self.old())
+        self.assertEqual(status['status'], 'WAITING_SOURCE')
+        status, _ = self.check(self.old(), self.now + m.INTERVAL)
+        self.assertEqual(status['status'], 'RETRYING')
+        self.assertEqual(status['retry_count'], 1)
+        status, _ = self.check(now=self.now + 2*m.INTERVAL)
+        self.assertEqual(status['status'], 'SUCCESS')
+        self.assertIsNone(status['retry_deadline'])
+
+    def test_eighth_retry_fails_retains_reports(self):
+        self.check(self.old(), expected=date(2026, 12, 3), closed=True)
+        before = (self.root / 'reports.json').read_bytes()
+        self.check(self.old())
+        for index in range(1, 9):
+            status, publish = self.check(self.old(), self.now + index*m.INTERVAL)
+            self.assertEqual(status['status'], 'FAILED' if index == 8 else 'RETRYING')
+            self.assertFalse(publish)
+        self.assertEqual((self.root / 'reports.json').read_bytes(), before)
+
+    def test_delayed_scheduler_obeys_wall_clock_deadline(self):
+        self.check(self.old())
+        status, _ = self.check(self.old(), self.now + timedelta(hours=3))
+        self.assertEqual(status['status'], 'FAILED')
+
+    def test_duplicate_triggers_do_not_consume_retries(self):
+        self.check(self.old())
+        status, _ = self.check(self.old(), self.now + timedelta(minutes=1))
+        self.assertEqual(status['retry_count'], 0)
+        self.assertEqual(status['next_check_at'], (self.now + m.INTERVAL).isoformat())
+
+    def test_weekend_unchanged(self):
+        self.check()
+        state, _ = self.check(now=self.now + timedelta(days=1), closed=True)
+        self.assertEqual(state['status'], 'MARKET_CLOSED')
+
+    def test_calendar_holiday_year_and_reopening(self):
+        payload = {'stat': 'ok', 'queryYear': 2026, 'fields': ['日期','名稱','說明'],
+                   'total': 2, 'data': [['2026-12-25','行憲紀念日','放假'],
+                                       ['2026-01-02','開始交易日','開始交易']]}
+        self.assertTrue(m.calendar_closed(self.now.replace(day=25), lambda _: payload))
+        self.assertFalse(m.calendar_closed(self.now.replace(month=1, day=2), lambda _: payload))
+        payload['queryYear'] = 2027
+        with self.assertRaises(s.Invalid):
+            m.calendar_closed(self.now, lambda _: payload)
+
+    def test_long_spring_holiday_not_rejected_by_calendar_age(self):
+        old = fixture('2026-02-11', '2026-02-11T22:00:00+08:00')
+        old['preopen']['target'] = '2026-02-23'
+        status, publish = self.check(old, self.now.replace(month=2, day=22),
+                                     expected=date(2026,2,11), closed=True)
+        self.assertEqual(status['status'], 'SUCCESS')
+        self.assertTrue(publish)
+
+    def test_intraday_latest_previous_session(self):
+        status, _ = self.check(self.old(), self.now.replace(hour=10), expected=date(2026,12,3))
+        self.assertNotEqual(status['status'], 'FAILED')
+
+    def test_unconfirmed_emergency_closure_not_invented(self):
+        status, _ = self.check(self.old(), expected=date(2026,12,3))
+        self.assertEqual(status['status'], 'WAITING_SOURCE')
+        self.assertIn('unconfirmed', status['calendar_status'])
+
+    def test_json_corruption_and_unknown_fields_fail(self):
+        for value in [b'window.REPORTS = {bad};', raw(dict(fixture(), unknown=True))]:
+            with self.subTest(value=value[:20]):
+                status, publish = self.check(fetch=lambda: value)
+                self.assertEqual(status['status'], 'FAILED')
+                self.assertFalse(publish)
+
+    def test_network_and_permission_failure(self):
+        for error in [TimeoutError(), PermissionError()]:
+            def failed():
+                raise error
+            status, publish = self.check(fetch=failed)
+            self.assertEqual(status['status'], 'FAILED')
+            self.assertFalse(publish)
+
+    def test_old_source_cannot_replace_new(self):
+        self.check()
+        before = (self.root / 'reports.json').read_bytes()
+        status, publish = self.check(self.old())
+        self.assertEqual(status['status'], 'FAILED')
+        self.assertFalse(publish)
+        self.assertEqual((self.root / 'reports.json').read_bytes(), before)
+
+    def test_projection_failure_cannot_commit_partial_pair(self):
+        with patch.object(s, 'morning_snapshot', side_effect=s.Invalid('bad projection')):
+            status, publish = self.check()
+        self.assertFalse(publish)
+        self.assertFalse((self.root/'reports.json').exists())
+        self.assertEqual(status['status'], 'FAILED')
+
+    def test_second_write_failure_never_authorizes_report_commit(self):
+        original = s.write_atomic
+        def write(path, data):
+            if path.name == 'morning.json':
+                raise OSError('disk')
+            original(path, data)
+        with patch.object(s, 'write_atomic', side_effect=write):
+            status, publish = self.check()
+        self.assertFalse(publish)
+        self.assertNotIn('last_successful_sync_at', status)
+
+    def test_blank_small_duplicate_secret_and_missing_date_rejected(self):
+        for edit in [lambda d: d['stocks'].update(items=[]),
+                     lambda d: d['stocks'].update(day=None),
+                     lambda d: d['stocks']['items'].append(d['stocks']['items'][0]),
+                     lambda d: d.update(password='test')]:
+            value = fixture(); edit(value)
+            self.assertEqual(self.check(value)[0]['status'], 'FAILED')
+
+    def test_official_close_month_rollover(self):
+        responses = [[{'Date':'1150130'}], {'stat':'很抱歉，沒有符合條件的資料!'},
+                     {'stat':'OK','data':[['115/01/30',1,2,3,4,5]]}]
+        with patch.object(s, 'exchange_json', side_effect=responses):
+            self.assertEqual(s.official_close(self.now.replace(month=2,day=1)), date(2026,1,30))
+
+    def test_workflow_serializes_and_atomically_stages(self):
+        workflow = Path('.github/workflows/sync-reports.yml').read_text()
+        self.assertIn('group: public-stock-mirror', workflow)
+        self.assertIn('cancel-in-progress: false', workflow)
+        self.assertIn('git add -- reports.json morning.json', workflow)
+        self.assertIn('if [ "$PUBLISH_REPORTS" = true ]', workflow)
+        self.assertNotIn('git push --force', workflow)
+        self.assertIn('public-reports-ready', workflow)
+
+
+if __name__ == '__main__':
+    unittest.main()

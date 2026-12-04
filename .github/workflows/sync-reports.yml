@@ -1,14 +1,14 @@
 name: Sync public reports
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [public-reports-ready]
   push:
-    paths: [.github/workflows/sync-reports.yml, sync_reports.py]
+    paths: [.github/workflows/sync-reports.yml, sync_reports.py, mirror.py, test_mirror.py]
   schedule:
-    # Taipei weekday evening 20–23; morning checks include 06:13 and 06:43 before the 07:00 report.
-    - cron: '7,22,37,52 12-15 * * 1-5'
-    - cron: '13,43 22 * * 0-4'
-    - cron: '7,22,37,52 23 * * 0-4'
-    - cron: '7,22,37,52 0 * * 1-5'
+    # Non-blocking fallback/retry ticks. GitHub may delay or drop cron runs.
+    # Weekend ticks also recover a delayed Friday publication.
+    - cron: '7,22,37,52 * * * *'
 permissions:
   contents: write
 concurrency:
@@ -20,15 +20,32 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0, Node 24
         with:
           ref: main
+      - name: Offline safety tests
+        run: python3 -m unittest -v test_mirror
       - name: Verify and mirror the published JSON
+        id: mirror
+        continue-on-error: true
+        run: python3 mirror.py
+      - name: Commit one verified generation or status only
+        if: always() && steps.mirror.outcome != 'skipped'
+        env:
+          PUBLISH_REPORTS: ${{ steps.mirror.outputs.publish_reports }}
         run: |
-          python3 sync_reports.py
-          git add -- reports.json morning.json
+          test -f sync-status.json
+          git add -- sync-status.json
+          if [ "$PUBLISH_REPORTS" = true ]; then
+            git add -- reports.json morning.json
+          fi
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'Mirror verified public stock data'
           git push origin HEAD:refs/heads/main
+      - name: Report genuine failure
+        if: always() && steps.mirror.outcome == 'failure'
+        run: |
+          echo '::error::Mirror failed. See the sanitized sync-status.json and job summary.'
+          exit 1

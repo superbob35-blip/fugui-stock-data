@@ -152,8 +152,6 @@ def validate(data, now):
 
 def compare(current, previous, new_body, old_body, now):
     close, stamp, target, count, coverage = current
-    if (now.date() - close).days > 10:
-        raise Invalid("source close too old to replace the backup")
     if previous is None:
         return True
     old_close, old_stamp, old_target, old_count, old_coverage = previous
@@ -214,6 +212,11 @@ def official_close(now):
     cutoff = now.date() if now.time() >= time(13, 30) else now.date() - timedelta(days=1)
     openapi = exchange_json(TWSE)
     rwd = exchange_json(f"{TWSE_RWD}?date={cutoff:%Y%m%d}&response=json")
+    # Month rollover/long holidays: query the previous month only for the
+    # official explicit no-data response, never for malformed JSON or HTTP errors.
+    if isinstance(rwd, dict) and rwd.get("stat") == "很抱歉，沒有符合條件的資料!":
+        prior = cutoff.replace(day=1) - timedelta(days=1)
+        rwd = exchange_json(f"{TWSE_RWD}?date={prior:%Y%m%d}&response=json")
     if not isinstance(openapi, list) or not all(isinstance(row, dict) for row in openapi):
         raise Invalid("unexpected TWSE OpenAPI close-date response")
     if (not isinstance(rwd, dict) or rwd.get("stat") != "OK"
@@ -225,7 +228,7 @@ def official_close(now):
     a = close_dates((row.get("Date") for row in openapi), cutoff)
     b = close_dates((row[0].replace("/", "") for row in rwd["data"]), cutoff)
     dates = a + b
-    if not dates or (cutoff - max(dates)).days > 10:
+    if not dates or (cutoff - max(dates)).days > 40:
         raise Invalid("latest official TWSE close date is unavailable")
     last = max(dates)
     print(f"TWSE close dates: openapi={max(a, default='none')} "
