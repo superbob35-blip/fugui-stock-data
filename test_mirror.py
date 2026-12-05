@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import subprocess
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta
@@ -195,6 +196,30 @@ class MirrorTests(unittest.TestCase):
         self.assertIn('if [ "$PUBLISH_REPORTS" = true ]', workflow)
         self.assertNotIn('git push --force', workflow)
         self.assertIn('public-reports-ready', workflow)
+
+    def test_concurrent_git_publish_rejects_stale_writer_as_one_pair(self):
+        def git(cwd, *args, success=True):
+            result = subprocess.run(['git', *args], cwd=cwd, capture_output=True)
+            if success:
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+            return result
+        bare = self.root/'remote.git'
+        git(self.root, 'init', '--bare', str(bare))
+        writers = [self.root/'one', self.root/'two']
+        for writer in writers:
+            git(self.root, 'clone', str(bare), str(writer))
+            git(writer, 'config', 'user.name', 'Offline Fixture')
+            git(writer, 'config', 'user.email', 'fixture@example.invalid')
+        for i, writer in enumerate(writers):
+            (writer/'reports.json').write_text(json.dumps({'generation':i}))
+            (writer/'morning.json').write_text(json.dumps({'generation':i}))
+            git(writer, 'add', 'reports.json', 'morning.json')
+            git(writer, 'commit', '-m', 'offline generation')
+        git(writers[0], 'push', 'origin', 'HEAD:refs/heads/main')
+        self.assertNotEqual(git(writers[1], 'push', 'origin', 'HEAD:refs/heads/main', success=False).returncode, 0)
+        for name in ['reports.json','morning.json']:
+            result = git(self.root, '--git-dir='+str(bare), 'show', 'main:'+name)
+            self.assertEqual(json.loads(result.stdout)['generation'], 0)
 
 
 if __name__ == '__main__':
