@@ -188,7 +188,7 @@ class MirrorTests(unittest.TestCase):
             self.assertEqual(s.official_close(self.now.replace(month=2,day=1)), date(2026,1,30))
 
     def test_workflow_serializes_and_atomically_stages(self):
-        workflow = Path('.github/workflows/sync-reports.yml').read_text()
+        workflow = (Path(__file__).parent / '.github/workflows/sync-reports.yml').read_text()
         self.assertIn('group: public-stock-mirror', workflow)
         self.assertIn('cancel-in-progress: false', workflow)
         self.assertIn('git add -- reports.json morning.json', workflow)

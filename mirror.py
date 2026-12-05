@@ -108,6 +108,7 @@ def check(root, now, fetch=source.fetch, official=source.official_close,
                      next_check_at=None, reason='verified_against_official_close',
                      calendar_status='closed' if is_closed else 'scheduled_session')
         state.pop('error_type', None)
+        state['last_verified_at'] = now.isoformat()
         if expected < now.date() and not is_closed and now.time() >= time(13, 30):
             # Neither a missing quote nor the annual calendar proves an emergency
             # closure. Keep last confirmed session, disclose unknown publication.
@@ -117,6 +118,9 @@ def check(root, now, fetch=source.fetch, official=source.official_close,
         if changed or projection_changed:
             source.write_atomic(path, payload)
             source.write_atomic(morning_path, morning)
+            state['last_successful_sync_at'] = now.isoformat()
+        elif not state.get('last_successful_sync_at'):
+            # First run reconciles an already identical committed pair.
             state['last_successful_sync_at'] = now.isoformat()
         return state, True
     except Exception as exc:
