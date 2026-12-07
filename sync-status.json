@@ -1,17 +1,17 @@
 {
-  "checked_at": "2026-12-07T21:12:37.185334+08:00",
+  "checked_at": "2026-12-07T21:21:32.984670+08:00",
   "status": "SUCCESS",
   "latest_data_day": "2026-12-07",
   "expected_close": "2026-12-07",
   "source_close": "2026-12-07",
-  "source_exported_at": "2026-12-07T21:11:05.134852+08:00",
-  "reports_sha256": "ff2c78530948c65e910df550768488e6394071766903ca32c82f3d0344ca8884",
+  "source_exported_at": "2026-12-07T21:20:05.685111+08:00",
+  "reports_sha256": "f1bc7d0d90ad8f793434bc3bdd62423fbcf76f08d3b715e62de91df11df694af",
   "retry_count": 0,
   "waiting_since": null,
   "retry_deadline": null,
   "next_check_at": null,
   "reason": "verified_against_official_close",
   "calendar_status": "scheduled_session",
-  "last_verified_at": "2026-12-07T21:12:37.185334+08:00",
-  "last_successful_sync_at": "2026-12-07T21:12:37.185334+08:00"
+  "last_verified_at": "2026-12-07T21:21:32.984670+08:00",
+  "last_successful_sync_at": "2026-12-07T21:21:32.984670+08:00"
 }
