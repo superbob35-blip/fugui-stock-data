@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-08T20:41:32.196829+08:00",
-  "status": "SUCCESS",
+  "checked_at": "2026-12-08T20:43:27.149575+08:00",
+  "status": "NO_CHANGE",
   "latest_data_day": "2026-12-08",
   "expected_close": "2026-12-08",
   "source_close": "2026-12-08",
@@ -12,6 +12,6 @@
   "next_check_at": null,
   "reason": "verified_against_official_close",
   "calendar_status": "scheduled_session",
-  "last_verified_at": "2026-12-08T20:41:32.196829+08:00",
+  "last_verified_at": "2026-12-08T20:43:27.149575+08:00",
   "last_successful_sync_at": "2026-12-08T20:41:32.196829+08:00"
 }
