@@ -44,6 +44,8 @@ def waiting(previous, now, expected, published):
     target = expected.isoformat()
     state = dict(previous, status='WAITING_SOURCE', checked_at=now.isoformat(),
                  expected_close=target, source_close=published.isoformat())
+    for key in ('error_type', 'error_stage', 'http_status'):
+        state.pop(key, None)
     ready = datetime.combine(expected, READY_AFTER, source.TZ)
     if now < ready:
         state.update(next_check_at=ready.isoformat(), reason='publisher_window_not_complete',
@@ -75,10 +77,14 @@ def check(root, now, fetch=source.fetch, official=source.official_close,
     previous_status = source.read_json(status_path.read_bytes()) if status_path.exists() else {}
     state = dict(previous_status, checked_at=now.isoformat())
     # Do not convert transport, permission, schema or programming failures to waiting.
+    stage = 'official_close'
     try:
         expected = official(now)
+        stage = 'twse_calendar'
         is_closed = closed(now)
+        stage = 'public_export'
         raw = fetch()
+        stage = 'validate_and_publish'
         if len(raw) > source.LIMIT:
             raise source.Invalid('source exceeds publication limit')
         match = source.WRAPPER.fullmatch(raw)
@@ -107,7 +113,8 @@ def check(root, now, fetch=source.fetch, official=source.official_close,
                      retry_count=0, waiting_since=None, retry_deadline=None,
                      next_check_at=None, reason='verified_against_official_close',
                      calendar_status='closed' if is_closed else 'scheduled_session')
-        state.pop('error_type', None)
+        for key in ('error_type', 'error_stage', 'http_status'):
+            state.pop(key, None)
         state['last_verified_at'] = now.isoformat()
         if expected < now.date() and not is_closed and now.time() >= time(13, 30):
             # Neither a missing quote nor the annual calendar proves an emergency
@@ -128,6 +135,13 @@ def check(root, now, fetch=source.fetch, official=source.official_close,
         state = dict(previous_status, checked_at=now.isoformat())
         state.update(status='FAILED', reason='validation_or_transport_failure',
                      error_type=type(exc).__name__, next_check_at=None)
+        fetch_stage = getattr(exc, 'fetch_stage', None)
+        state['error_stage'] = fetch_stage if fetch_stage in {
+            'twse_openapi_close', 'twse_rwd_close', 'twse_calendar', 'public_export'
+        } else stage
+        state.pop('http_status', None)
+        if isinstance(exc, source.HTTPError):
+            state['http_status'] = exc.code
         return state, False
 
 

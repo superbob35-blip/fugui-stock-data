@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError, URLError
 
 import mirror as m
 import sync_reports as s
@@ -147,6 +148,58 @@ class MirrorTests(unittest.TestCase):
             status, publish = self.check(fetch=failed)
             self.assertEqual(status['status'], 'FAILED')
             self.assertFalse(publish)
+
+    def test_request_retries_one_transient_network_error(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status, response.url = 200, s.SITE
+        response.headers = {"Content-Length": "2"}
+        response.read.return_value = b"ok"
+        with patch.object(s, 'build_opener') as opener, patch.object(s.clock, 'sleep') as sleep:
+            opener.return_value.open.side_effect = [URLError(TimeoutError("private")), response]
+            self.assertEqual(s.fetch(), b"ok")
+            self.assertEqual(opener.return_value.open.call_count, 2)
+            sleep.assert_called_once_with(2)
+
+    def test_request_retries_truncated_body(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status, response.url = 200, s.SITE
+        response.headers = {"Content-Length": "2"}
+        response.read.side_effect = [b"a", b"ok"]
+        with patch.object(s, 'build_opener') as opener, patch.object(s.clock, 'sleep'):
+            opener.return_value.open.return_value = response
+            self.assertEqual(s.fetch(), b"ok")
+            self.assertEqual(opener.return_value.open.call_count, 2)
+
+    def test_request_does_not_retry_forbidden(self):
+        with patch.object(s, 'build_opener') as opener, patch.object(s.clock, 'sleep') as sleep:
+            opener.return_value.open.side_effect = HTTPError(s.SITE, 403, "private", {}, None)
+            status, publish = self.check(fetch=s.fetch)
+            self.assertFalse(publish)
+            self.assertEqual(status["status"], "FAILED")
+            self.assertEqual(status["error_stage"], "public_export")
+            self.assertEqual(status["http_status"], 403)
+            opener.return_value.open.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_official_fetch_exhaustion_keeps_both_files_and_reports_stage(self):
+        self.check()
+        pair = [self.root / f for f in ('reports.json', 'morning.json')]
+        before = [p.read_bytes() for p in pair]
+        with patch.object(s, 'build_opener') as opener, patch.object(s.clock, 'sleep'):
+            opener.return_value.open.side_effect = URLError(ConnectionResetError("private"))
+            status, publish = m.check(self.root, self.now)
+            self.assertEqual(opener.return_value.open.call_count, 2)
+        self.assertEqual(status['status'], 'FAILED')
+        self.assertEqual(status['error_stage'], 'twse_openapi_close')
+        self.assertEqual(status['error_type'], 'URLError')
+        self.assertNotIn('private', json.dumps(status))
+        self.assertFalse(publish)
+        self.assertEqual([p.read_bytes() for p in pair], before)
+        (self.root / 'sync-status.json').write_text(json.dumps(status))
+        status, _ = self.check()
+        self.assertNotIn('error_stage', status)
 
     def test_old_source_cannot_replace_new(self):
         self.check()

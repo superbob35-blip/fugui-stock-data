@@ -1,14 +1,19 @@
 """Mirror the public export without running any website or trading code."""
 import argparse
+import errno
+import http.client
 import hashlib
 import json
 import math
 import os
 import re
+import socket
 import sys
+import time as clock
 import tempfile
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
@@ -175,26 +180,60 @@ def compare(current, previous, new_body, old_body, now):
     return True
 
 
+def transient_fetch_error(exc):
+    if isinstance(exc, HTTPError):
+        return exc.code in {408, 500, 502, 503, 504}
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(reason, socket.gaierror):
+        return reason.errno == socket.EAI_AGAIN
+    return (isinstance(reason, (TimeoutError, ConnectionError, http.client.IncompleteRead,
+                                http.client.RemoteDisconnected))
+            or isinstance(reason, OSError)
+            and reason.errno in {errno.ETIMEDOUT, errno.ENETUNREACH, errno.EHOSTUNREACH})
+
+
+def fetch_bytes(url, *, stage, timeout, limit, identity=False):
+    headers = {"User-Agent": "Fugui-Public-Snapshot/1.0", "Cache-Control": "no-cache"}
+    if identity:
+        headers["Accept-Encoding"] = "identity"
+    request = Request(url, headers=headers)
+    for attempt in (1, 2):
+        try:
+            with build_opener(NoRedirect).open(request, timeout=timeout) as response:
+                if response.status != 200 or response.url != url:
+                    raise Invalid("public endpoint did not return direct HTTP 200")
+                body = response.read(limit + 1)
+                if len(body) > limit:
+                    raise Invalid("public response exceeded size limit")
+                length = response.headers.get("Content-Length")
+                if length and len(body) != int(length):
+                    raise http.client.IncompleteRead(body, int(length) - len(body))
+                return body
+        except (OSError, http.client.HTTPException, Invalid, ValueError) as exc:
+            exc.fetch_stage = stage
+            if isinstance(exc, HTTPError):
+                exc.close()
+            if attempt == 2 or not transient_fetch_error(exc):
+                raise
+            # Log only fixed stage labels, exception types and numeric status.
+            code = f" http_status={exc.code}" if isinstance(exc, HTTPError) else ""
+            print(f"Transient public fetch: stage={stage} error={type(exc).__name__}{code}; retrying once",
+                  flush=True)
+            clock.sleep(2)
+
+
 def fetch():
-    request = Request(SITE, headers={"User-Agent": "Fugui-Public-Snapshot/1.0",
-                                     "Cache-Control": "no-cache", "Accept-Encoding": "identity"})
-    with build_opener(NoRedirect).open(request, timeout=35) as response:
-        if response.status != 200 or response.url != SITE:
-            raise Invalid("official public endpoint did not return direct HTTP 200")
-        body = response.read(LIMIT + 1)
-        length = response.headers.get("Content-Length")
-        if length and len(body) != int(length):
-            raise Invalid("truncated HTTP response")
-    return body
+    return fetch_bytes(SITE, stage="public_export", timeout=35, limit=LIMIT, identity=True)
 
 
 def exchange_json(url):
-    request = Request(url, headers={"User-Agent": "Fugui-Public-Snapshot/1.0",
-                                    "Cache-Control": "no-cache"})
-    with build_opener(NoRedirect).open(request, timeout=20) as response:
-        if response.status != 200 or response.url != url:
-            raise Invalid("TWSE close date could not be verified")
-        return json.loads(response.read(256 * 1024))
+    if url == TWSE:
+        stage = "twse_openapi_close"
+    elif url.startswith(TWSE_RWD + "?"):
+        stage = "twse_rwd_close"
+    else:
+        stage = "twse_calendar"
+    return json.loads(fetch_bytes(url, stage=stage, timeout=20, limit=256 * 1024))
 
 
 def close_dates(values, cutoff):
