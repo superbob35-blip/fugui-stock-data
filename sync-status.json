@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-09T18:08:56.539506+08:00",
-  "status": "WAITING_SOURCE",
+  "checked_at": "2026-12-09T20:34:01.424475+08:00",
+  "status": "FAILED",
   "latest_data_day": "2026-12-08",
   "expected_close": "2026-12-09",
   "source_close": "2026-12-08",
@@ -9,9 +9,11 @@
   "retry_count": 0,
   "waiting_since": null,
   "retry_deadline": null,
-  "next_check_at": "2026-12-09T20:20:00+08:00",
-  "reason": "publisher_window_not_complete",
+  "next_check_at": null,
+  "reason": "validation_or_transport_failure",
   "calendar_status": "scheduled_session",
   "last_verified_at": "2026-12-09T07:49:00.357700+08:00",
-  "last_successful_sync_at": "2026-12-09T07:02:15.455848+08:00"
+  "last_successful_sync_at": "2026-12-09T07:02:15.455848+08:00",
+  "error_type": "Invalid",
+  "error_stage": "validate_and_publish"
 }
