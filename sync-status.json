@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-12T05:31:53.395825+08:00",
-  "status": "SUCCESS",
+  "checked_at": "2026-12-12T19:28:45.409947+08:00",
+  "status": "MARKET_CLOSED",
   "latest_data_day": "2026-12-11",
   "expected_close": "2026-12-11",
   "source_close": "2026-12-11",
@@ -12,6 +12,6 @@
   "next_check_at": null,
   "reason": "verified_against_official_close",
   "calendar_status": "closed",
-  "last_verified_at": "2026-12-12T05:31:53.395825+08:00",
+  "last_verified_at": "2026-12-12T19:28:45.409947+08:00",
   "last_successful_sync_at": "2026-12-12T05:31:53.395825+08:00"
 }
