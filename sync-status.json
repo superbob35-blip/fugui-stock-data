@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-18T03:25:48.351210+08:00",
+  "checked_at": "2026-12-18T07:02:09.490556+08:00",
   "status": "NO_CHANGE",
   "latest_data_day": "2026-12-17",
   "expected_close": "2026-12-17",
@@ -12,6 +12,6 @@
   "next_check_at": null,
   "reason": "verified_against_official_close",
   "calendar_status": "scheduled_session",
-  "last_verified_at": "2026-12-18T03:25:48.351210+08:00",
+  "last_verified_at": "2026-12-18T07:02:09.490556+08:00",
   "last_successful_sync_at": "2026-12-17T22:13:38.563670+08:00"
 }
