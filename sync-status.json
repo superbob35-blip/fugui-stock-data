@@ -1,6 +1,6 @@
 {
-  "checked_at": "2026-12-20T08:51:21.614622+08:00",
-  "status": "FAILED",
+  "checked_at": "2026-12-20T13:49:29.848199+08:00",
+  "status": "MARKET_CLOSED",
   "latest_data_day": "2026-12-18",
   "expected_close": "2026-12-18",
   "source_close": "2026-12-18",
@@ -10,11 +10,8 @@
   "waiting_since": null,
   "retry_deadline": null,
   "next_check_at": null,
-  "reason": "validation_or_transport_failure",
+  "reason": "verified_against_official_close",
   "calendar_status": "closed",
-  "last_verified_at": "2026-12-20T06:01:54.375510+08:00",
-  "last_successful_sync_at": "2026-12-18T22:12:11.294948+08:00",
-  "error_type": "HTTPError",
-  "error_stage": "twse_calendar",
-  "http_status": 307
+  "last_verified_at": "2026-12-20T13:49:29.848199+08:00",
+  "last_successful_sync_at": "2026-12-18T22:12:11.294948+08:00"
 }
