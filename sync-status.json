@@ -1,17 +1,17 @@
 {
-  "checked_at": "2026-12-23T15:56:37.157267+08:00",
-  "status": "WAITING_SOURCE",
-  "latest_data_day": "2026-12-22",
+  "checked_at": "2026-12-23T20:34:49.571635+08:00",
+  "status": "SUCCESS",
+  "latest_data_day": "2026-12-23",
   "expected_close": "2026-12-23",
-  "source_close": "2026-12-22",
-  "source_exported_at": "2026-12-22T22:10:32.758544+08:00",
-  "reports_sha256": "b4c047eb19d6e30d6ae75444b927d3528a34784196ae4308d3f72438e6a450ac",
+  "source_close": "2026-12-23",
+  "source_exported_at": "2026-12-23T20:30:27.368158+08:00",
+  "reports_sha256": "394e6b7141160cec92c17a2703a89d4b7eb67ddf43ae0baca83c0b066d6497d3",
   "retry_count": 0,
   "waiting_since": null,
   "retry_deadline": null,
-  "next_check_at": "2026-12-23T20:20:00+08:00",
-  "reason": "publisher_window_not_complete",
+  "next_check_at": null,
+  "reason": "verified_against_official_close",
   "calendar_status": "scheduled_session",
-  "last_verified_at": "2026-12-23T05:24:47.705944+08:00",
-  "last_successful_sync_at": "2026-12-22T22:12:16.384021+08:00"
+  "last_verified_at": "2026-12-23T20:34:49.571635+08:00",
+  "last_successful_sync_at": "2026-12-23T20:34:49.571635+08:00"
 }
