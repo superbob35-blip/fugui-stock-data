@@ -1,20 +1,17 @@
 {
-  "checked_at": "2026-12-30T21:22:02.663980+08:00",
-  "status": "FAILED",
+  "checked_at": "2026-12-30T21:41:55.000058+08:00",
+  "status": "SUCCESS",
   "latest_data_day": "2026-12-30",
   "expected_close": "2026-12-30",
   "source_close": "2026-12-30",
-  "source_exported_at": "2026-12-30T21:10:33.963598+08:00",
-  "reports_sha256": "1798e39bb13f748ab180ae0d981ef80f5a147a249eff9e4573a8981d3db7bf91",
+  "source_exported_at": "2026-12-30T21:40:09.714542+08:00",
+  "reports_sha256": "98a62dc44de5068737a27fda5916195f9f6bfebef2f4c4867b0365a8388e4f46",
   "retry_count": 0,
   "waiting_since": null,
   "retry_deadline": null,
   "next_check_at": null,
-  "reason": "validation_or_transport_failure",
+  "reason": "verified_against_official_close",
   "calendar_status": "scheduled_session",
-  "last_verified_at": "2026-12-30T21:12:07.106821+08:00",
-  "last_successful_sync_at": "2026-12-30T21:12:07.106821+08:00",
-  "error_type": "HTTPError",
-  "error_stage": "twse_calendar",
-  "http_status": 307
+  "last_verified_at": "2026-12-30T21:41:55.000058+08:00",
+  "last_successful_sync_at": "2026-12-30T21:41:55.000058+08:00"
 }
