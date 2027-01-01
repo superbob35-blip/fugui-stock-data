@@ -1,5 +1,5 @@
 {
-  "checked_at": "2027-01-01T03:06:46.269638+08:00",
+  "checked_at": "2027-01-01T08:28:28.510226+08:00",
   "status": "MARKET_CLOSED",
   "latest_data_day": "2026-12-31",
   "expected_close": "2026-12-31",
@@ -12,6 +12,6 @@
   "next_check_at": null,
   "reason": "verified_against_official_close",
   "calendar_status": "closed",
-  "last_verified_at": "2027-01-01T03:06:46.269638+08:00",
+  "last_verified_at": "2027-01-01T08:28:28.510226+08:00",
   "last_successful_sync_at": "2026-12-31T22:12:47.835025+08:00"
 }
